@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>ASCII Real-Time Roguelike</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body {
+    margin: 0; padding: 0; background: #06070a; color: #e2e8f0;
+    font-family: 'Consolas', 'Courier New', monospace;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100vh; overflow: hidden; touch-action: none;
+  }
+  #wrap {
+    position: relative; display: flex; flex-direction: column; align-items: center;
+    background: #0b0d13; border: 2px solid #262e40; border-radius: 6px; padding: 6px 10px;
+    box-shadow: 0 0 40px rgba(0,0,0,0.95);
+  }
+  #hud {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    font-size: 13px; font-weight: bold; padding-bottom: 4px; border-bottom: 1px solid #1e2536;
+  }
+  #screen {
+    font-size: clamp(7px, 1.15vw, 12px); line-height: 1.02; letter-spacing: 0.5px;
+    white-space: pre; margin: 4px 0; cursor: crosshair; font-weight: bold;
+  }
+  #toast {
+    position: absolute; bottom: 14px; left: 16px; pointer-events: none;
+    font-size: 12px; text-shadow: 0 1px 3px #000, 0 0 6px #000; line-height: 1.3;
+  }
+  /* Окно выбора 1 из 3 улучшений */
+  #upgrade-modal {
+    display: none; position: absolute; inset: 0; background: rgba(6, 8, 14, 0.88);
+    flex-direction: column; align-items: center; justify-content: center; z-index: 20; padding: 12px;
+  }
+  #upgrade-title { color: #ffd700; font-size: 16px; font-weight: bold; margin-bottom: 12px; text-shadow: 0 0 10px #ffd700; }
+  #cards { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .card {
+    background: #131824; border: 2px solid #3b4766; border-radius: 6px; padding: 10px;
+    width: 185px; cursor: pointer; text-align: center; transition: 0.15s;
+  }
+  .card:hover, .card:active { border-color: #00e5ff; background: #1a2234; transform: translateY(-3px); }
+  .card-key { color: #00e5ff; font-size: 11px; margin-bottom: 4px; }
+  .card-name { color: #ffd740; font-size: 13px; font-weight: bold; margin-bottom: 6px; }
+  .card-desc { color: #cbd5e1; font-size: 11px; line-height: 1.3; }
+
+  /* Виртуальные стики и кнопки для телефона */
+  .joy-zone {
+    position: fixed; bottom: 18px; width: 110px; height: 110px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.04); border: 2px dashed rgba(255, 255, 255, 0.16);
+    z-index: 15; display: flex; align-items: center; justify-content: center;
+  }
+  #joy-left { left: 18px; }
+  #joy-right { right: 18px; border-color: rgba(255, 82, 82, 0.25); }
+  .joy-knob {
+    width: 42px; height: 42px; border-radius: 50%; background: rgba(0, 229, 255, 0.28);
+    border: 1px solid rgba(0, 229, 255, 0.6); pointer-events: none;
+  }
+  #joy-right .joy-knob { background: rgba(255, 82, 82, 0.28); border-color: rgba(255, 82, 82, 0.6); }
+  #btn-dash {
+    position: fixed; bottom: 140px; right: 26px; padding: 8px 12px; font-family: inherit;
+    font-size: 12px; font-weight: bold; background: rgba(0, 229, 255, 0.15); color: #00e5ff;
+    border: 1px solid #00e5ff; border-radius: 6px; z-index: 15;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .joy-zone, #btn-dash { opacity: 0.25; }
+    .joy-zone:hover, #btn-dash:hover { opacity: 0.9; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span id="h-hp" style="color:#ff5252">♥ 100/100</span>
+    <span id="h-biome" style="color:#ffd740">ЭТАЖ 1/10</span>
+    <span id="h-stats" style="color:#00e5ff">⚔ 12 | РЫВОК: ГОТОВ</span>
+  </div>
+  <div id="screen"></div>
+  <div id="toast"></div>
+  <div id="upgrade-modal">
+    <div id="upgrade-title">✦ СУНДУК ДРЕВНИХ: ВЫБЕРИТЕ УЛУЧШЕНИЕ ✦</div>
+    <div id="cards"></div>
+  </div>
+</div>
+
+<div class="joy-zone" id="joy-left"><div class="joy-knob" id="knob-left"></div></div>
+<div class="joy-zone" id="joy-right"><div class="joy-knob" id="knob-right"></div></div>
+<button id="btn-dash">РЫВОК [Space]</button>
+
+<script>
+const SW = 104, SH = 42; // Высокое символьное разрешение экрана
+const MW = 170, MH = 95; // Размер карты уровня
+
+const BIOMES = [
+  {
+    name: "Песчаный Храм",
+    wallChar: ["#", "░", ":"], wallCol: "#e6b800", borderCol: "#ffd740",
+    floorChar: [".", "·", "~", " "], floorCol: "#5c4d26",
+    accentCol: "#ffab00", bossName: "ДРЕВНИЙ СФИНКС", bossType: "sphinx"
+  },
+  {
+    name: "Мрачные Пещеры",
+    wallChar: ["@", "%", "#"], wallCol: "#455a64", borderCol: "#78909c",
+    floorChar: [".", "·", ",", " "], floorCol: "#263238",
+    accentCol: "#00e5ff", bossName: "КРИСТАЛЬНЫЙ ВИРМ", bossType: "wyrm"
+  },
+  {
+    name: "Древние Заросли",
+    wallChar: ["&", "%", "@"], wallCol: "#2e7d32", borderCol: "#66bb6a",
+    floorChar: ["w", "v", ".", " "], floorCol: "#1b4332",
+    accentCol: "#aeea00", bossName: "ДРЕВО-СТРАЖ ЭНТ", bossType: "ent"
+  }
+];
+
+const UPGRADES = [
+  { id: "reach", name: "Длинный клинок", desc: "+35% к радиусу и ширине взмаха меча." },
+  { id: "speed", name: "Вихрь лезвий", desc: "+30% к скорости атак мечом." },
+  { id: "wave",  name: "Серп энергии", desc: "Каждый 2-й взмах пускает летящую волну." },
+  { id: "vamp",  name: "Кровавый клинок", desc: "Убийство врага лечит +8 HP и +5 MaxHP." },
+  { id: "fire",  name: "Огненная закалка", desc: "Удары поджигают врагов (урон со временем)." },
+  { id: "swift", name: "Лёгкий шаг", desc: "+25% к скорости бега и быстрый рывок." },
+  { id: "dmg",   name: "Тяжёлая сталь", desc: "+6 к базовому урону меча." }
+];
+
+let floor = 1, biome = BIOMES[0], paused = false, gameOver = false;
+let grid = [], shapes = []; // shapes: круги, треугольники, скалы
+let enemies = [], bullets = [], warnings = [], particles = [], pickups = [];
+let toasts = [];
+let player = {
+  x: 85, y: 47, vx: 0, vy: 0, angle: 0,
+  hp: 100, maxHp: 100, dmg: 12, reach: 7.5,
+  atkCd: 0, atkRate: 0.32, swingTimer: 0, swingCount: 0,
+  dashCd: 0, dashMaxCd: 1.4, dashTime: 0, invuln: 0,
+  speed: 24, fire: false, wave: false, vamp: false, kills: 0, perks: []
+};
+
+function addToast(txt, col = "#cbd5e1") {
+  toasts.unshift({ txt, col, t: 3.5 });
+  if (toasts.length > 4) toasts.pop();
+}
+
+// Проверка точки внутри треугольника
+function ptInTri(px, py, x1, y1, x2, y2, x3, y3) {
+  let d1 = (px - x2) * (y1 - y2) - (x1 - x2) * (py - y2);
+  let d2 = (px - x3) * (y2 - y3) - (x2 - x3) * (py - y3);
+  let d3 = (px - x1) * (y3 - y1) - (x3 - x1) * (py - y1);
+  return !(((d1 < 0) || (d2 < 0) || (d3 < 0)) && ((d1 > 0) || (d2 > 0) || (d3 > 0)));
+}
+
+function isWall(x, y) {
+  let gx = Math.floor(x), gy = Math.floor(y);
+  if (gx < 2 || gx >= MW - 2 || gy < 2 || gy >= MH - 2) return true;
+  return grid[gy][gx] === 1;
+}
+
+function generateFloor() {
+  if (floor === 11) return; // На 11 этаже запускается финал
+  biome = BIOMES[Math.floor(Math.random() * BIOMES.length)];
+  grid = Array.from({ length: MH }, () => Array(MW).fill(1));
+  enemies = []; bullets = []; warnings = []; particles = []; pickups = [];
+
+  // 1. Вырезаем органические пещеры / залы (круги и эллипсы)
+  let rooms = [];
+  let roomCount = floor === 10 ? 1 : 7 + Math.floor(floor / 2);
+  let cx = Math.floor(MW / 2), cy = Math.floor(MH / 2);
+  player.x = cx; player.y = cy;
+
+  if (floor === 10) {
+    rooms.push({ x: cx, y: cy, rx: 48, ry: 28 });
+  } else {
+    rooms.push({ x: cx, y: cy, rx: 18, ry: 12 });
+    for (let i = 1; i < roomCount; i++) {
+      let prev = rooms[i - 1];
+      let ang = Math.random() * Math.PI * 2;
+      let dist = 22 + Math.random() * 14;
+      let nx = Math.max(22, Math.min(MW - 22, prev.x + Math.cos(ang) * dist));
+      let ny = Math.max(16, Math.min(MH - 16, prev.y + Math.sin(ang) * dist));
+      rooms.push({ x: nx, y: ny, rx: 14 + Math.random() * 10, ry: 10 + Math.random() * 7 });
+      // Плавный туннель между залами
+      for (let t = 0; t <= 1; t += 0.04) {
+        let tx = prev.x + (nx - prev.x) * t;
+        let ty = prev.y + (ny - prev.y) * t;
+        carveEllipse(tx, ty, 6.5, 4.5);
+      }
+    }
+  }
+  for (let r of rooms) carveEllipse(r.x, r.y, r.rx, r.ry);
+
+  // 2. Добавляем неквадратные препятствия: круглые колонны, треугольные пирамиды/шипы и блоки
+  let obsCount = floor === 10 ? 6 : 14 + floor;
+  for (let i = 0; i < obsCount; i++) {
+    let r = rooms[Math.floor(Math.random() * rooms.length)];
+    let ox = r.x + (Math.random() - 0.5) * r.rx * 1.2;
+    let oy = r.y + (Math.random() - 0.5) * r.ry * 1.2;
+    if (Math.hypot(ox - player.x, oy - player.y) < 15) continue;
+
+    let type = i % 3; // 0 = круг, 1 = треугольник, 2 = прямоугольник
+    for (let y = Math.floor(oy - 7); y <= Math.ceil(oy + 7); y++) {
+      for (let x = Math.floor(ox - 9); x <= Math.ceil(ox + 9); x++) {
+        if (x < 3 || x >= MW - 3 || y < 3 || y >= MH - 3) continue;
+        if (type === 0 && Math.hypot((x - ox) / 1.4, y - oy) < 3.6) grid[y][x] = 1;
+        else if (type === 1 && ptInTri(x, y, ox, oy - 4, ox - 5, oy + 3, ox + 5, oy + 3)) grid[y][x] = 1;
+        else if (type === 2 && Math.abs(x - ox) < 4 && Math.abs(y - oy) < 2.5) grid[y][x] = 1;
+      }
+    }
+  }
+
+  // 3. Портал на следующий этаж (на обычных этажах)
+  if (floor < 10) {
+    let lastRoom = rooms[rooms.length - 1];
+    pickups.push({ type: "portal", x: lastRoom.x, y: lastRoom.y });
+    // Сундук с выбором 1 из 3 улучшений (появляется почти на каждом этаже)
+    if (floor === 1 || Math.random() < 0.75) {
+      let cRoom = rooms[Math.floor(rooms.length / 2)];
+      pickups.push({ type: "chest", x: cRoom.x + 3, y: cRoom.y });
+    }
+    // Зелье лечения
+    let pRoom = rooms[Math.max(1, rooms.length - 2)];
+    pickups.push({ type: "potion", x: pRoom.x - 3, y: pRoom.y });
+  }
+
+  spawnEnemies(rooms);
+  addToast(`Этаж ${floor}: ${biome.name}`, biome.borderCol);
+}
+
+function carveEllipse(cx, cy, rx, ry) {
+  for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+    for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+      if (x > 2 && x < MW - 2 && y > 2 && y < MH - 2) {
+        if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) grid[y][x] = 0;
+      }
+    }
+  }
+}
+function spawnEnemies(rooms) {
+  if (floor === 10) {
+    enemies.push({
+      isBoss: true, name: biome.bossName, bossType: biome.bossType,
+      x: player.x + 24, y: player.y, vx: 0, vy: 0,
+      hp: 420, maxHp: 420, r: 4.2, timer: 1.5, phase: 0, burn: 0, hurt: 0
+    });
+    addToast(`⚠ БОСС: ${biome.bossName}!`, "#ff1744");
+    return;
+  }
+
+  let count = 5 + floor * 2;
+  for (let i = 0; i < count; i++) {
+    let r = rooms[1 + Math.floor(Math.random() * (rooms.length - 1))];
+    let ex = r.x + (Math.random() - 0.5) * r.rx * 1.3;
+    let ey = r.y + (Math.random() - 0.5) * r.ry * 1.3;
+    if (isWall(ex, ey) || Math.hypot(ex - player.x, ey - player.y) < 16) continue;
+
+    let kind = Math.random() < 0.38 ? "shooter" : (Math.random() < 0.5 ? "charger" : "grunt");
+    enemies.push({
+      isBoss: false, kind, x: ex, y: ey, vx: 0, vy: 0,
+      hp: (kind === "charger" ? 34 : 24) + floor * 6,
+      maxHp: (kind === "charger" ? 34 : 24) + floor * 6,
+      r: 1.6, timer: 1 + Math.random() * 1.5, burn: 0, hurt: 0
+    });
+  }
+}
+
+// Спавн красных предупреждений перед опасными атаками
+function addWarning(type, data, delay, onTrigger) {
+  warnings.push({ type, ...data, timer: delay, maxTimer: delay, onTrigger });
+}
+
+function swingSword() {
+  if (player.atkCd > 0 || paused || gameOver || floor === 11) return;
+  player.atkCd = player.atkRate;
+  player.swingTimer = 0.16;
+  player.swingCount++;
+
+  // Волна энергии от улучшения
+  if (player.wave && player.swingCount % 2 === 0) {
+    bullets.push({
+      fromPlayer: true, x: player.x + Math.cos(player.angle) * 3, y: player.y + Math.sin(player.angle) * 2,
+      vx: Math.cos(player.angle) * 52, vy: Math.sin(player.angle) * 34,
+      dmg: Math.round(player.dmg * 0.8), life: 0.7, char: ")"
+    });
+  }
+
+  // Проверка попадания мечом по дуге
+  for (let e of enemies) {
+    let dx = e.x - player.x, dy = (e.y - player.y) * 1.6;
+    let dist = Math.hypot(dx, dy);
+    if (dist <= player.reach + e.r) {
+      let angDiff = Math.atan2(e.y - player.y, e.x - player.x) - player.angle;
+      while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+      while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+
+      if (Math.abs(angDiff) <= 1.25 || dist < 3.2) {
+        damageEnemy(e, player.dmg, player.angle);
+      }
+    }
+  }
+}
+
+function damageEnemy(e, amount, pushAng) {
+  e.hp -= amount;
+  e.hurt = 0.15;
+  if (player.fire) e.burn = 3.0;
+  let knock = e.isBoss ? 4 : 18;
+  e.vx += Math.cos(pushAng) * knock;
+  e.vy += Math.sin(pushAng) * knock * 0.6;
+
+  for (let i = 0; i < 6; i++) {
+    let a = pushAng + (Math.random() - 0.5) * 1.4;
+    particles.push({ x: e.x, y: e.y, vx: Math.cos(a) * 22, vy: Math.sin(a) * 14, life: 0.25, char: "*", col: "#ffd740" });
+  }
+
+  if (e.hp <= 0) {
+    player.kills++;
+    if (player.vamp) {
+      player.maxHp += 3;
+      player.hp = Math.min(player.maxHp, player.hp + 8);
+    }
+    if (e.isBoss) {
+      addToast(`★ ${e.name} ПОВЕРЖЕН! Открыт портал в финал!`, "#4af626");
+      pickups.push({ type: "portal", x: e.x, y: e.y });
+    }
+  }
+}
+
+function openChest() {
+  paused = true;
+  const modal = document.getElementById("upgrade-modal");
+  const box = document.getElementById("cards");
+  box.innerHTML = "";
+  let pool = [...UPGRADES].sort(() => Math.random() - 0.5).slice(0, 3);
+
+  pool.forEach((u, idx) => {
+    let div = document.createElement("div");
+    div.className = "card";
+    div.innerHTML = `<div class="card-key">[Клавиша ${idx + 1}]</div><div class="card-name">${u.name}</div><div class="card-desc">${u.desc}</div>`;
+    div.onclick = () => selectUpgrade(u);
+    box.appendChild(div);
+  });
+  modal.style.display = "flex";
+}
+
+function selectUpgrade(u) {
+  player.perks.push(u.name);
+  if (u.id === "reach") player.reach *= 1.35;
+  else if (u.id === "speed") player.atkRate *= 0.72;
+  else if (u.id === "wave") player.wave = true;
+  else if (u.id === "vamp") player.vamp = true;
+  else if (u.id === "fire") player.fire = true;
+  else if (u.id === "swift") { player.speed *= 1.25; player.dashMaxCd *= 0.75; }
+  else if (u.id === "dmg") player.dmg += 6;
+
+  addToast(`Получено: ${u.name}`, "#00e5ff");
+  document.getElementById("upgrade-modal").style.display = "none";
+  paused = false;
+}
+let finalTimer = 0;
+
+function update(dt) {
+  if (paused || gameOver) return;
+  if (floor === 11) { finalTimer += dt; return; }
+
+  if (player.atkCd > 0) player.atkCd -= dt;
+  if (player.swingTimer > 0) player.swingTimer -= dt;
+  if (player.dashCd > 0) player.dashCd -= dt;
+  if (player.dashTime > 0) player.dashTime -= dt;
+  if (player.invuln > 0) player.invuln -= dt;
+
+  let moveX = input.mx, moveY = input.my;
+  let len = Math.hypot(moveX, moveY);
+  if (len > 1) { moveX /= len; moveY /= len; }
+
+  let spd = player.dashTime > 0 ? player.speed * 2.6 : player.speed;
+  if (player.dashTime > 0) {
+    moveX = Math.cos(player.angle); moveY = Math.sin(player.angle);
+    if (Math.random() < 0.6) particles.push({ x: player.x, y: player.y, vx: 0, vy: 0, life: 0.2, char: "=", col: "#00e5ff" });
+  }
+
+  let nx = player.x + moveX * spd * dt;
+  let ny = player.y + moveY * spd * 0.62 * dt;
+  if (!isWall(nx, player.y)) player.x = nx;
+  if (!isWall(player.x, ny)) player.y = ny;
+
+  if (input.attacking) swingSword();
+
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    let p = pickups[i];
+    if (Math.hypot(p.x - player.x, (p.y - player.y) * 1.5) < 3.2) {
+      if (p.type === "potion") {
+        player.hp = Math.min(player.maxHp, player.hp + 35);
+        addToast("♥ Зелье исцеления (+35 HP)", "#ff4081");
+        pickups.splice(i, 1);
+      } else if (p.type === "chest") {
+        pickups.splice(i, 1); openChest();
+      } else if (p.type === "portal") {
+        floor++;
+        if (floor === 11) finalTimer = 0; else generateFloor();
+        return;
+      }
+    }
+  }
+
+  for (let i = warnings.length - 1; i >= 0; i--) {
+    let w = warnings[i];
+    w.timer -= dt;
+    if (w.timer <= 0) { w.onTrigger(); warnings.splice(i, 1); }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    let e = enemies[i];
+    if (e.hp <= 0) { enemies.splice(i, 1); continue; }
+    if (e.hurt > 0) e.hurt -= dt;
+    if (e.burn > 0) { e.burn -= dt; e.hp -= 6 * dt; }
+
+    if (!isWall(e.x + e.vx * dt, e.y)) e.x += e.vx * dt;
+    if (!isWall(e.x, e.y + e.vy * dt)) e.y += e.vy * dt;
+    e.vx *= 0.85; e.vy *= 0.85;
+
+    let dx = player.x - e.x, dy = player.y - e.y;
+    let dist = Math.hypot(dx, dy * 1.5), ang = Math.atan2(dy, dx);
+    e.timer -= dt;
+
+    if (e.isBoss) {
+      updateBoss(e, dist, ang, dt);
+    } else if (dist < 42) {
+      if (e.kind === "shooter") {
+        if (dist > 18) { e.x += Math.cos(ang) * 9 * dt; e.y += Math.sin(ang) * 5.5 * dt; }
+        if (e.timer <= 0) {
+          e.timer = 2.6;
+          let tx = player.x, ty = player.y;
+          addWarning("line", { x1: e.x, y1: e.y, x2: tx, y2: ty }, 0.75, () => {
+            let a = Math.atan2(ty - e.y, tx - e.x);
+            bullets.push({ fromPlayer: false, x: e.x, y: e.y, vx: Math.cos(a) * 34, vy: Math.sin(a) * 22, dmg: 12, life: 2.0, char: "●" });
+          });
+        }
+      } else {
+        let mSpd = e.kind === "charger" ? 15 : 11;
+        let stepX = e.x + Math.cos(ang) * mSpd * dt, stepY = e.y + Math.sin(ang) * mSpd * 0.6 * dt;
+        if (!isWall(stepX, e.y)) e.x = stepX;
+        if (!isWall(e.x, stepY)) e.y = stepY;
+        if (dist < e.r + 1.8 && e.timer <= 0) { e.timer = 1.1; hurtPlayer(10 + floor); }
+      }
+    }
+  }
+
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    let b = bullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    if (b.life <= 0 || isWall(b.x, b.y)) { bullets.splice(i, 1); continue; }
+    if (b.fromPlayer) {
+      for (let e of enemies) {
+        if (Math.hypot(e.x - b.x, (e.y - b.y) * 1.5) < e.r + 1.5) {
+          damageEnemy(e, b.dmg, Math.atan2(b.vy, b.vx));
+          bullets.splice(i, 1); break;
+        }
+      }
+    } else if (Math.hypot(player.x - b.x, (player.y - b.y) * 1.5) < 2.0) {
+      hurtPlayer(b.dmg); bullets.splice(i, 1);
+    }
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = toasts.length - 1; i >= 0; i--) {
+    toasts[i].t -= dt; if (toasts[i].t <= 0) toasts.splice(i, 1);
+  }
+}
+
+function updateBoss(b, dist, ang, dt) {
+  if (b.bossType !== "ent") {
+    let sx = b.x + Math.cos(ang) * 8 * dt, sy = b.y + Math.sin(ang) * 5 * dt;
+    if (!isWall(sx, b.y)) b.x = sx;
+    if (!isWall(b.x, sy)) b.y = sy;
+  }
+  if (dist < b.r + 2.0) hurtPlayer(16);
+
+  if (b.timer <= 0) {
+    b.timer = 2.2;
+    if (b.bossType === "ent") {
+      for (let k = 0; k < 4; k++) {
+        let zx = player.x + (Math.random() - 0.5) * 18, zy = player.y + (Math.random() - 0.5) * 11;
+        addWarning("circle", { x: zx, y: zy, r: 4.2 }, 0.95, () => {
+          for (let a = 0; a < 6; a++) particles.push({ x: zx + (Math.random() - 0.5) * 4, y: zy + (Math.random() - 0.5) * 2, vx: 0, vy: -8, life: 0.45, char: "▲", col: "#ff1744" });
+          if (Math.hypot(player.x - zx, (player.y - zy) * 1.5) <= 4.3) hurtPlayer(18);
+        });
+      }
+    } else if (b.bossType === "sphinx") {
+      addWarning("circle", { x: b.x, y: b.y, r: 14 }, 0.9, () => {
+        if (Math.hypot(player.x - b.x, (player.y - b.y) * 1.5) <= 14) hurtPlayer(18);
+      });
+      for (let s = -2; s <= 2; s++) {
+        let a = ang + s * 0.25;
+        bullets.push({ fromPlayer: false, x: b.x, y: b.y, vx: Math.cos(a) * 30, vy: Math.sin(a) * 19, dmg: 14, life: 2.5, char: "◈" });
+      }
+    } else {
+      let tx = player.x, ty = player.y;
+      addWarning("line", { x1: b.x, y1: b.y, x2: tx, y2: ty }, 0.8, () => {
+        let a = Math.atan2(ty - b.y, tx - b.x);
+        b.vx = Math.cos(a) * 58; b.vy = Math.sin(a) * 36;
+      });
+    }
+  }
+}
+
+function hurtPlayer(dmg) {
+  if (player.invuln > 0 || player.dashTime > 0 || gameOver) return;
+  player.hp -= dmg; player.invuln = 0.65;
+  addToast(`💥 Получен урон: -${dmg} HP!`, "#ff1744");
+  if (player.hp <= 0) {
+    player.hp = 0; gameOver = true;
+    addToast("☠ ВЫ ПОГИБЛИ! Нажмите R или кликните для рестарта.", "#ff1744");
+  }
+}
+function render() {
+  if (floor === 11) { renderEnding(); return; }
+  let buf = Array.from({ length: SH }, () => Array.from({ length: SW }, () => ({ ch: " ", col: "#111" })));
+  let camX = Math.floor(player.x - SW / 2), camY = Math.floor(player.y - SH / 2);
+
+  for (let sy = 0; sy < SH; sy++) {
+    for (let sx = 0; sx < SW; sx++) {
+      let wx = camX + sx, wy = camY + sy;
+      if (wx < 0 || wx >= MW || wy < 0 || wy >= MH) continue;
+      let hash = (wx * 37 + wy * 17) % 11;
+      if (grid[wy][wx] === 1) {
+        let edge = (wx > 0 && grid[wy][wx - 1] === 0) || (wx < MW - 1 && grid[wy][wx + 1] === 0) ||
+                   (wy > 0 && grid[wy - 1][wx] === 0) || (wy < MH - 1 && grid[wy + 1][wx] === 0);
+        buf[sy][sx] = { ch: edge ? "▒" : biome.wallChar[hash % biome.wallChar.length], col: edge ? biome.borderCol : biome.wallCol };
+      } else {
+        buf[sy][sx] = { ch: biome.floorChar[hash % biome.floorChar.length], col: biome.floorCol };
+      }
+    }
+  }
+
+  for (let w of warnings) {
+    let blink = Math.floor(w.timer * 18) % 2 === 0 ? "#ff1744" : "#ff8a80";
+    if (w.type === "circle") {
+      for (let sy = 0; sy < SH; sy++) {
+        for (let sx = 0; sx < SW; sx++) {
+          let d = Math.hypot((camX + sx) - w.x, ((camY + sy) - w.y) * 1.5);
+          if (d <= w.r) buf[sy][sx] = { ch: d > w.r - 1.1 ? "!" : "░", col: blink };
+        }
+      }
+    } else if (w.type === "line") {
+      for (let t = 0; t <= 1; t += 0.03) {
+        let sx = Math.round(w.x1 + (w.x2 - w.x1) * t) - camX, sy = Math.round(w.y1 + (w.y2 - w.y1) * t) - camY;
+        if (sx >= 0 && sx < SW && sy >= 0 && sy < SH) buf[sy][sx] = { ch: "·", col: blink };
+      }
+    }
+  }
+
+  for (let p of pickups) {
+    let sx = Math.round(p.x) - camX, sy = Math.round(p.y) - camY;
+    if (p.type === "portal") drawSprite(buf, sx, sy, ["╔▼╗", "║O║", "╚▲╝"], "#00e5ff");
+    else if (p.type === "chest") drawSprite(buf, sx, sy, ["┌─┐", "│■│", "└─┘"], "#ffd700");
+    else if (p.type === "potion") drawSprite(buf, sx, sy, [" ╦ ", "(♥)"], "#ff4081");
+  }
+
+  for (let e of enemies) {
+    let sx = Math.round(e.x) - camX, sy = Math.round(e.y) - camY;
+    let col = e.hurt > 0 ? "#ffffff" : (e.burn > 0 ? "#ff9100" : "#ff5252");
+    if (e.isBoss) drawSprite(buf, sx, sy, [" /▲▲▲\\ ", "◄(O_O)►", " \\VVV/ "], col);
+    else if (e.kind === "shooter") drawSprite(buf, sx, sy, ["{*}", "/|\\"], "#e040fb");
+    else drawSprite(buf, sx, sy, ["<o>", "/|\\"], col);
+  }
+
+  let px = Math.round(player.x) - camX, py = Math.round(player.y) - camY;
+  let pCol = player.invuln > 0 && Math.floor(player.invuln * 20) % 2 ? "#ff1744" : "#4af626";
+  drawSprite(buf, px, py, ["(o)", "/|\\", "/ \\"], pCol);
+
+  let ax = Math.round(player.x + Math.cos(player.angle) * 4) - camX;
+  let ay = Math.round(player.y + Math.sin(player.angle) * 2.5) - camY;
+  if (ax >= 0 && ax < SW && ay >= 0 && ay < SH) buf[ay][ax] = { ch: "+", col: "#00e5ff" };
+
+  if (player.swingTimer > 0) {
+    for (let r = 3; r <= player.reach; r += 1.2) {
+      for (let a = -1.1; a <= 1.1; a += 0.22) {
+        let ang = player.angle + a;
+        let sx = Math.round(player.x + Math.cos(ang) * r) - camX;
+        let sy = Math.round(player.y + Math.sin(ang) * r * 0.62) - camY;
+        if (sx >= 0 && sx < SW && sy >= 0 && sy < SH) buf[sy][sx] = { ch: r > player.reach - 1.5 ? ")" : "/", col: "#ffffff" };
+      }
+    }
+  }
+
+  for (let b of bullets) {
+    let sx = Math.round(b.x) - camX, sy = Math.round(b.y) - camY;
+    if (sx >= 0 && sx < SW && sy >= 0 && sy < SH) buf[sy][sx] = { ch: b.char, col: b.fromPlayer ? "#00e5ff" : "#ff1744" };
+  }
+  for (let p of particles) {
+    let sx = Math.round(p.x) - camX, sy = Math.round(p.y) - camY;
+    if (sx >= 0 && sx < SW && sy >= 0 && sy < SH) buf[sy][sx] = { ch: p.char, col: p.col };
+  }
+
+  flushBuffer(buf);
+  document.getElementById("h-hp").innerText = `♥ ${Math.ceil(player.hp)}/${player.maxHp}`;
+  document.getElementById("h-biome").innerText = `ЭТАЖ ${floor}/10 • ${biome.name.toUpperCase()}`;
+  document.getElementById("h-stats").innerText = `⚔ ${player.dmg} | РЫВОК: ${player.dashCd <= 0 ? "ГОТОВ" : player.dashCd.toFixed(1) + "с"}`;
+  document.getElementById("toast").innerHTML = toasts.map(t => `<div style="color:${t.col}">${t.txt}</div>`).join("");
+}
+
+function renderEnding() {
+  document.getElementById("hud").style.visibility = "hidden";
+  document.getElementById("toast").innerHTML = "";
+  let buf = Array.from({ length: SH }, () => Array.from({ length: SW }, () => ({ ch: " ", col: "#fff" })));
+  const skyCols = ["#1a0b2e", "#2d1452", "#4a196b", "#7a1f6e", "#b52b65", "#e04856", "#f57c42", "#ffa726", "#ffd54f"];
+
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      if (y < 24) {
+        let c = skyCols[Math.min(skyCols.length - 1, Math.floor((y / 24) * skyCols.length))];
+        let sunDist = Math.hypot((x - 68) / 1.8, y - 19);
+        if (sunDist < 7.5) buf[y][x] = { ch: sunDist < 5 ? "@" : "░", col: "#fff59d" };
+        else buf[y][x] = { ch: y % 4 === 0 && (x + y) % 13 === 0 ? "·" : " ", col: c };
+        buf[y][x].bg = c;
+      } else {
+        let wave = Math.sin(x * 0.25 + finalTimer * 2.5 + y) > 0.3;
+        let sunPath = Math.abs(x - 68) < (y - 23) * 0.7 && (x + Math.floor(finalTimer * 6)) % 3 === 0;
+        buf[y][x] = { ch: sunPath ? "=" : (wave ? "~" : "-"), col: sunPath ? "#ffd54f" : "#0288d1", bg: "#071a2f" };
+      }
+    }
+  }
+
+  for (let y = 26; y < SH; y++) {
+    let edge = 36 - Math.floor((y - 26) * 0.4);
+    for (let x = 0; x < edge; x++) buf[y][x] = { ch: "#", col: "#3e2723", bg: "#1b110e" };
+  }
+  drawSprite(buf, 31, 24, [" (o) ", "/| |\\", "  └┐ "], "#4af626");
+  drawSprite(buf, 27, 24, [" ┼ ", " │ ", " ▼ "], "#ffd700");
+
+  if (finalTimer > 2.0) {
+    drawSprite(buf, 68, 7, ["★ П У Т Ь   З А В Е Р Ш Ё Н ★", `ПОВЕРЖЕНО ВРАГОВ: ${player.kills}`, "[Нажмите R или кликните для новой игры]"], "#ffffff");
+  }
+  flushBuffer(buf, true);
+}
+function drawSprite(buf, cx, cy, lines, col) {
+  let startY = cy - Math.floor(lines.length / 2);
+  for (let r = 0; r < lines.length; r++) {
+    let startX = cx - Math.floor(lines[r].length / 2);
+    for (let c = 0; c < lines[r].length; c++) {
+      let ch = lines[r][c];
+      if (ch === " ") continue;
+      let sx = startX + c, sy = startY + r;
+      if (sx >= 0 && sx < SW && sy >= 0 && sy < SH) buf[sy][sx] = { ch, col, bg: buf[sy][sx].bg };
+    }
+  }
+}
+
+function flushBuffer(buf, useBg = false) {
+  let out = "";
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      let cell = buf[y][x];
+      let ch = cell.ch === "<" ? "&lt;" : (cell.ch === ">" ? "&gt;" : (cell.ch === "&" ? "&amp;" : cell.ch));
+      let bg = useBg && cell.bg ? `background:${cell.bg};` : "";
+      out += `<span style="color:${cell.col};${bg}">${ch}</span>`;
+    }
+    out += "\n";
+  }
+  document.getElementById("screen").innerHTML = out;
+}
+
+const input = { mx: 0, my: 0, attacking: false, keys: {} };
+const scr = document.getElementById("screen");
+
+window.addEventListener("keydown", e => {
+  input.keys[e.code] = true;
+  if (paused && ["Digit1", "Digit2", "Digit3"].includes(e.code)) {
+    let cards = document.querySelectorAll(".card"), idx = Number(e.code.slice(-1)) - 1;
+    if (cards[idx]) cards[idx].click();
+  }
+  if (e.code === "Space") { e.preventDefault(); triggerDash(); }
+  if (e.code === "KeyR" && (gameOver || floor === 11)) restartGame();
+  updateKeyMove();
+});
+window.addEventListener("keyup", e => { input.keys[e.code] = false; updateKeyMove(); });
+
+function updateKeyMove() {
+  input.mx = (input.keys["KeyD"] || input.keys["ArrowRight"] ? 1 : 0) - (input.keys["KeyA"] || input.keys["ArrowLeft"] ? 1 : 0);
+  input.my = (input.keys["KeyS"] || input.keys["ArrowDown"] ? 1 : 0) - (input.keys["KeyW"] || input.keys["ArrowUp"] ? 1 : 0);
+}
+
+scr.addEventListener("mousemove", e => {
+  let rect = scr.getBoundingClientRect();
+  let rx = ((e.clientX - rect.left) / rect.width) * SW - SW / 2;
+  let ry = (((e.clientY - rect.top) / rect.height) * SH - SH / 2) * 1.6;
+  player.angle = Math.atan2(ry, rx);
+});
+scr.addEventListener("mousedown", e => {
+  if (gameOver || floor === 11) { restartGame(); return; }
+  if (e.button === 0) input.attacking = true;
+  if (e.button === 2) triggerDash();
+});
+window.addEventListener("mouseup", () => { input.attacking = false; });
+scr.addEventListener("contextmenu", e => e.preventDefault());
+
+function triggerDash() {
+  if (player.dashCd <= 0 && !paused && !gameOver) { player.dashTime = 0.16; player.dashCd = player.dashMaxCd; }
+}
+document.getElementById("btn-dash").addEventListener("touchstart", e => { e.preventDefault(); triggerDash(); });
+
+function bindJoystick(zoneId, knobId, isRight) {
+  const zone = document.getElementById(zoneId), knob = document.getElementById(knobId);
+  let touchId = null;
+
+  zone.addEventListener("touchstart", e => {
+    e.preventDefault();
+    if (gameOver || floor === 11) { restartGame(); return; }
+    let t = e.changedTouches[0]; touchId = t.identifier; moveKnob(t);
+  });
+  zone.addEventListener("touchmove", e => {
+    e.preventDefault();
+    for (let t of e.changedTouches) if (t.identifier === touchId) moveKnob(t);
+  });
+  const endTouch = e => {
+    for (let t of e.changedTouches) {
+      if (t.identifier === touchId) {
+        touchId = null; knob.style.transform = "translate(0,0)";
+        if (isRight) input.attacking = false; else { input.mx = 0; input.my = 0; }
+      }
+    }
+  };
+  zone.addEventListener("touchend", endTouch);
+  zone.addEventListener("touchcancel", endTouch);
+
+  function moveKnob(t) {
+    let rect = zone.getBoundingClientRect();
+    let dx = t.clientX - (rect.left + rect.width / 2), dy = t.clientY - (rect.top + rect.height / 2);
+    let dist = Math.min(36, Math.hypot(dx, dy)), ang = Math.atan2(dy, dx);
+    knob.style.transform = `translate(${Math.cos(ang) * dist}px, ${Math.sin(ang) * dist}px)`;
+    if (isRight) { player.angle = ang; input.attacking = true; }
+    else { input.mx = Math.cos(ang) * (dist / 36); input.my = Math.sin(ang) * (dist / 36); }
+  }
+}
+bindJoystick("joy-left", "knob-left", false);
+bindJoystick("joy-right", "knob-right", true);
+
+function restartGame() {
+  floor = 1; gameOver = false; paused = false;
+  document.getElementById("hud").style.visibility = "visible";
+  player = {
+    x: 85, y: 47, vx: 0, vy: 0, angle: 0, hp: 100, maxHp: 100, dmg: 12, reach: 7.5,
+    atkCd: 0, atkRate: 0.32, swingTimer: 0, swingCount: 0, dashCd: 0, dashMaxCd: 1.4,
+    dashTime: 0, invuln: 0, speed: 24, fire: false, wave: false, vamp: false, kills: 0, perks: []
+  };
+  generateFloor();
+}
+
+let lastTime = performance.now();
+function loop(now) {
+  let dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+
+generateFloor();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

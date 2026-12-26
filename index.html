@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Twenty Floors to Dawn</title>
+<link id="favicon" rel="shortcut icon" type="image/png">
+<script>
+  (function() {
+    const c = document.createElement("canvas");
+    c.width = 32; c.height = 32;
+    const g = c.getContext("2d");
+    g.fillStyle = "#0b0e14"; g.fillRect(0, 0, 32, 32);
+    g.strokeStyle = "#4af626 !important"; g.lineWidth = 2; g.strokeRect(1, 1, 30, 30);
+    g.fillStyle = "#4af626"; g.font = "bold 22px monospace";
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText("@", 16, 17);
+    document.getElementById("favicon").href = c.toDataURL("image/png");
+  })();
+</script>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body { margin: 0; padding: 0; background: #040508; color: #e2e8f0; font-family: 'Consolas', 'Courier New', monospace; overflow: hidden; touch-action: none; width: 100vw; height: 100vh; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  /* Стартовое меню и настройки */
+  #menu-overlay {
+    position: fixed; inset: 0; background: #040508; z-index: 50;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 16px; text-align: center;
+  }
+  #menu-logo {
+    color: #ffd700; font-size: clamp(9px, 1.5vw, 15px); line-height: 1.15;
+    white-space: pre; margin-bottom: 24px; text-shadow: 0 0 14px rgba(255, 215, 0, 0.35);
+  }
+  .menu-col { display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  .menu-btn {
+    background: transparent; color: #ffffff; border: none; font-family: inherit;
+    font-size: 14px; line-height: 1.15; white-space: pre; cursor: pointer; padding: 4px;
+  }
+  ..menu-btn:hover, .menu-btn:active { color: #4af626 !important; }
+
+  /* Диалог демона и кнопка пропуска кат-сцены */
+  #dialog-box {
+    display: none; position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
+    background: rgba(6, 4, 8, 0.94); color: #ff5252; z-index: 40;
+    font-size: 13px; line-height: 1.3; white-space: pre; padding: 6px;
+    text-shadow: 0 0 8px rgba(255, 23, 68, 0.5); max-width: 95vw;
+  }
+  #btn-skip {
+    display: none; position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: transparent; color: #ffffff; border: none; z-index: 45;
+    font-family: inherit; font-size: 12px; line-height: 1.1; white-space: pre; cursor: pointer;
+  }
+  #btn-skip:hover, #btn-skip:active { color: #4af626 !important; }
+
+  /* Единый левый верхний блок HUD + лог под ним */
+  #left-panel {
+    display: none; position: fixed; top: 8px; left: 10px; z-index: 15;
+    flex-direction: column; gap: 6px; pointer-events: none;
+  }
+  .ascii-box {
+    background: rgba(4, 5, 8, 0.86); padding: 2px 4px; color: #cbd5e1;
+    font-size: 12px; line-height: 1.12; white-space: pre; text-shadow: 0 2px 4px #000;
+  }
+  #btn-pause {
+    pointer-events: auto; background: none; border: none; color: #ffffff;
+    font-family: inherit; font-size: 12px; cursor: pointer; padding: 0; font-weight: bold;
+  }
+  #btn-pause:hover, #btn-pause:active { color: #4af626 !important; }
+  #toast { font-size: 12px; font-weight: bold; text-shadow: 0 1px 4px #000; line-height: 1.3; padding-left: 4px; }
+
+  #boss-hud { display: none; position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 15; pointer-events: none; }
+  #minimap-box { display: none; position: fixed; top: 8px; right: 10px; z-index: 15; pointer-events: none; font-size: 9px; line-height: 1.02; letter-spacing: 0.5px; }
+
+  /* Модальное окно прокачки */
+  #modal { display: none; position: fixed; inset: 0; background: rgba(4, 6, 12, 0.9); flex-direction: column; align-items: center; justify-content: center; z-index: 30; padding: 12px; }
+  #modal-title { font-size: 15px; font-weight: bold; color: #ffd700; margin-bottom: 4px; white-space: pre; text-align: center; }
+  #modal-sub { font-size: 12px; color: #94a3b8; margin-bottom: 14px; }
+  #cards { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+    .ascii-card { background: #080b12; color: #ffffff; font-size: 12px; line-height: 1.2; white-space: pre; cursor: pointer; padding: 4px; }
+  .ascii-card.rare { color: #00e5ff; }
+  .ascii-card.legendary { color: #ffd700; }
+  .ascii-card.cursed { color: #ff1744; }
+  .ascii-card:hover, .ascii-card:active { color: #4af626 !important; }
+
+  .ascii-card.rare { color: #00e5ff; } .ascii-card.legendary { color: #ffd700; } .ascii-card.cursed { color: #ff1744; }
+
+  /* Мобильные кнопки и ASCII-стики */
+  .ascii-btn { position: fixed; background: rgba(4, 5, 8, 0.85); border: none; font-family: inherit; font-size: 11px; line-height: 1.1; white-space: pre; z-index: 20; cursor: pointer; padding: 2px; display: none; }
+  #btn-dash { bottom: 138px; right: 14px; color: #00e5ff; }
+  #btn-ult  { bottom: 182px; right: 14px; color: #ffd700; }
+  .joy-zone { position: fixed; bottom: 12px; width: 118px; height: 118px; z-index: 20; display: none; align-items: center; justify-content: center; font-size: 11px; line-height: 1.05; white-space: pre; color: rgba(0, 229, 255, 0.45); }
+  #joy-left { left: 12px; } #joy-right { right: 12px; color: rgba(255, 82, 82, 0.5); }
+  .joy-knob { position: absolute; pointer-events: none; font-weight: bold; font-size: 12px; line-height: 1.0; white-space: pre; color: #00e5ff; text-shadow: 0 0 6px #000; }
+  #joy-right .joy-knob { color: #ff5252; }
+  @media (hover: hover) and (pointer: fine) {
+    .joy-zone, #btn-dash, #btn-ult { opacity: 0.25; }
+    .joy-zone:hover, #btn-dash:hover, #btn-ult:hover { opacity: 0.95; }
+  }
+
+  button, .menu-btn, .ascii-btn {
+    color: #ffffff !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  button:hover, button:active, .menu-btn:hover, .menu-btn:active, .ascii-btn:hover, .ascii-btn:active {
+    color: #4af626 !important;
+    background: transparent !important;
+    transform: none !important;
+  }
+
+  #btn-pause {
+    position: absolute; top: 15px; right: 14px; z-index: 25;
+    pointer-events: auto; background: none; border: none;
+    color: #ffffff; font-family: inherit; font-size: 12px;
+    font-weight: bold; cursor: pointer; padding: 0; white-space: nowrap;
+  }
+
+</style>
+</head>
+<body>
+
+<!-- Главное меню и настройки -->
+<div id="menu-overlay">
+  <div id="menu-logo">╔═══════════════════════════════════════════════════════════════╗
+║  ████████╗██╗    ██╗███████╗███╗   ██╗████████╗██╗   ██╗      ║
+║  ╚══██╔══╝██║    ██║██╔════╝████╗  ██║╚══██╔══╝╚██╗ ██╔╝      ║
+║     ██║   ██║ █╗ ██║█████╗  ██╔██╗ ██║   ██║    ╚████╔╝       ║
+║     ██║   ██║███╗██║██╔══╝  ██║╚██╗██║   ██║     ╚██╔╝        ║
+║     ██║   ╚███╔███╔╝███████╗██║ ╚████║   ██║      ██║         ║
+║     ╚═╝    ╚══╝╚══╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝      ╚═╝         ║
+║            F L O O R S   T O   D A W N   [ @ ]                ║
+╚═══════════════════════════════════════════════════════════════╝</div>
+
+  <div class="menu-col" id="menu-main">
+    <button class="menu-btn" id="m-play">╔══════════════════════════╗
+║       ► И Г Р А Т Ь      ║
+╚══════════════════════════╝</button>
+    <button class="menu-btn" id="m-opts">╔══════════════════════════╗
+║     ⚙ Н А С Т Р О Й К И  ║
+╚══════════════════════════╝</button>
+  </div>
+
+  <div class="menu-col" id="menu-settings" style="display:none">
+    <button class="menu-btn" id="m-sound">╔══════════════════════════════╗
+║       З В У К :   В К Л      ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="m-full">╔══════════════════════════════╗
+║   П О Л Н Ы Й  Э К Р А Н     ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="m-back">╔══════════════════════════════╗
+║        ◄ О Б Р А Т Н О       ║
+╚══════════════════════════════╝</button>
+  </div>
+</div>
+
+<!-- Диалог демона и кнопка пропуска -->
+<div id="dialog-box"></div>
+<button id="btn-skip">┌─────────────────────────┐
+│  ПРОПУСТИТЬ  [ Space ]  │
+└─────────────────────────┘</button>
+
+<div id="left-panel">
+  <button id="btn-pause" onclick="event.stopPropagation(); if(typeof Sound!=='undefined') Sound.init(); if(typeof Combat!=='undefined') Combat.paused=true; document.getElementById('pause-modal').style.display='flex'; document.getElementById('pause-main').style.display='flex'; document.getElementById('pause-settings').style.display='none';" ontouchstart="event.preventDefault(); this.onclick(event);">[ М Е Н Ю ]</button>
+
+
+  <div class="ascii-box" id="hud-main"></div>
+  <div id="toast"></div>
+</div>
+  
+
+  <div class="ascii-box" id="hud-main"></div>
+  <div id="toast"></div>
+</div>
+<div class="ascii-box" id="boss-hud"></div>
+<div class="ascii-box" id="minimap-box"></div>
+<canvas id="game"></canvas>
+
+<div id="modal">
+  <div id="modal-title"></div>
+  <div id="modal-sub">[ Нажмите клавишу 1, 2, 3 или кликните по рамке ]</div>
+  <div id="cards"></div>
+</div>
+
+
+<div id="pause-modal" style="display:none; position:fixed; inset:0; background:rgba(4,6,12,0.88); flex-direction:column; align-items:center; justify-content:center; z-index:45;">
+  <div id="pause-title" style="color:#ffd700; font-size:16px; font-weight:bold; white-space:pre; margin-bottom:14px;">╔══════════════════════════════╗
+║           П А У З А          ║
+╚══════════════════════════════╝</div>
+  <div class="menu-col" id="pause-main">
+    <button class="menu-btn" id="p-resume">╔══════════════════════════════╗
+║      ► П Р О Д О Л Ж И Т Ь   ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="p-opts">╔══════════════════════════════╗
+║     ⚙ Н А С Т Р О Й К И      ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="p-exit">╔══════════════════════════════╗
+║   ◄ В  Г Л А В Н О Е  М Е Н Ю║
+╚══════════════════════════════╝</button>
+  </div>
+  <div class="menu-col" id="pause-settings" style="display:none">
+    <button class="menu-btn" id="p-sound">╔══════════════════════════════╗
+║       З В У К :   В К Л      ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="p-full">╔══════════════════════════════╗
+║   П О Л Н Ы Й  Э К Р А Н     ║
+╚══════════════════════════════╝</button>
+    <button class="menu-btn" id="p-back">╔══════════════════════════════╗
+║        ◄ О Б Р А Т Н О       ║
+╚══════════════════════════════╝</button>
+  </div>
+</div>
+
+
+<div class="joy-zone" id="joy-left">   . - ~ - .   
+ .`    ▲    `. 
+/      |      \
+
+| ◄ ───+─── ► |
+\      |      /
+ `.    ▼    .` 
+   ` - _ - `   <div class="joy-knob" id="knob-left">┌─┐
+│+│
+└─┘</div></div>
+
+<div class="joy-zone" id="joy-right">   . - ~ - .   
+ .`    ⚔    `. 
+/      |      \
+
+| ⚔ ───+─── ⚔ |
+\      |      /
+ `.    ⚔    .` 
+   ` - _ - `   <div class="joy-knob" id="knob-right">┌─┐
+│⚔│
+└─┘</div></div>
+
+<button class="ascii-btn" id="btn-dash">┌──────────────┐
+│ РЫВОК[Shift] │
+└──────────────┘</button>
+<button class="ascii-btn" id="btn-ult">┌──────────────┐
+│ УЛЬТА [ПКМ]  │
+└──────────────┘</button>
+
+<div id="err-box" style="display:none; position:fixed; inset:10%; background:#1a0505; border:2px solid #ff1744; color:#ff8a80; padding:16px; z-index:999; font-size:13px; white-space:pre-wrap; overflow:auto;"></div>
+<script>
+const files = ["audio.js", "world.js", "combat.js", "render.js", "main.js"];
+let curFile = "";
+window.onerror = function(msg, url, line) {
+  const b = document.getElementById("err-box");
+  b.style.display = "block";
+  b.innerText += `ОШИБКА в ${curFile || url} (строка ${line}):\n${msg}\n\n`;
+};
+async function loadAll() {
+  for (const f of files) {
+    curFile = f;
+    await new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = f; s.onload = res;
+      s.onerror = () => { document.getElementById("err-box").style.display = "block"; document.getElementById("err-box").innerText += `НЕ НАЙДЕН: ${f}\n`; rej(); };
+      document.body.appendChild(s);
+    });
+  }
+}
+loadAll();
+</script>
+</body>
+</html>
