@@ -5,50 +5,169 @@ function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
+const SaveSystem = {
+  META_KEY: "ascii_rogue_meta_v1",
+  RUN_KEY:  "ascii_rogue_run_v1",
+
+  getMeta() {
+    try {
+      const raw = localStorage.getItem(this.META_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return { unlocked: ["wanderer"], bestFloor: 0, totalKills: 0, bossesKilled: 0 };
+  },
+
+  saveMeta(meta) {
+    try { localStorage.setItem(this.META_KEY, JSON.stringify(meta)); } catch (_) {}
+  },
+
+  unlockClass(classId) {
+    const meta = this.getMeta();
+    if (!meta.unlocked.includes(classId)) {
+      meta.unlocked.push(classId);
+      this.saveMeta(meta);
+      return true;
+    }
+    return false;
+  },
+
+  recordFloor(floor) {
+    const meta = this.getMeta();
+    if (floor > meta.bestFloor) {
+      meta.bestFloor = floor;
+      this.saveMeta(meta);
+    }
+  },
+
+  saveRun() {
+    if (World.mode !== "normal" || World.floor < 1 || World.floor > World.maxFloors) return;
+    try {
+      const data = {
+        floor: World.floor,
+        player: {
+          classId: Player.classId, hp: Player.hp, maxHp: Player.maxHp,
+          dmg: Player.dmg, reach: Player.reach, lvl: Player.lvl,
+          xp: Player.xp, nextXp: Player.nextXp, atkRate: Player.atkRate,
+          dashMaxCd: Player.dashMaxCd, ultType: Player.ultType,
+          speed: Player.speed, crit: Player.crit, dmgTakenMult: Player.dmgTakenMult,
+          fire: Player.fire, wave: Player.wave, vamp: Player.vamp,
+          gold: Player.gold, kills: Player.kills, noHitBoss: Player.noHitBoss
+        }
+      };
+      localStorage.setItem(this.RUN_KEY, JSON.stringify(data));
+    } catch (_) {}
+  },
+
+  loadRun() {
+    try {
+      const raw = localStorage.getItem(this.RUN_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) { return null; }
+  },
+
+  clearRun() {
+    try { localStorage.removeItem(this.RUN_KEY); } catch (_) {}
+  }
+};
+
 const BIOMES = [
   {
-    name: "Песчаный Храм",
+    name: "Заросшие Пещеры", chapter: "ГЛАВА I",
+    quote: "Сырой камень помнит шаги всех, кто пал до тебя.", fx: "drops",
+    wall: ["@", "#", "%", "&", ":"], floor: [".", "·", "v", "Y", " "],
+    wallRGB: hexToRgb("#455a64"), edgeRGB: hexToRgb("#76ff03"),
+    floorRGB: hexToRgb("#1e2923"), torchRGB: hexToRgb("#69f0ae"),
+    boss: "ДРЕВНИЙ СТРАЖ ЛОЗ"
+  },
+  {
+    name: "Забытая Пустыня", chapter: "ГЛАВА II",
+    quote: "Песок поглощает всё, кроме древней ярости.", fx: "sand",
     wall: ["@", "%", "#", "░", ":"], floor: [".", "·", "~", "≈", " "],
     wallRGB: hexToRgb("#b8861b"), edgeRGB: hexToRgb("#ffd54f"),
     floorRGB: hexToRgb("#5c471c"), torchRGB: hexToRgb("#ffab00"),
-    boss10: "ПЕСЧАНЫЙ СФИНКС", boss20: "ФАРАОН ЗАТМЕНИЯ"
+    boss: "ФАРАОН ЗАТМЕНИЯ"
+  },
+
+  {
+    name: "Токсичные Топи", chapter: "ГЛАВА III",
+    quote: "Каждый вдох здесь приближает к концу.", fx: "bubbles",
+    wall: ["&", "*", "#", "░", ":"], floor: ["~", "o", ".", "·", " "],
+    wallRGB: hexToRgb("#2e5926"), edgeRGB: hexToRgb("#aeea00"),
+    floorRGB: hexToRgb("#193318"), torchRGB: hexToRgb("#76ff03"),
+    boss: "МАТКА ГНИЛИ"
   },
   {
-    name: "Мрачные Пещеры",
-    wall: ["@", "#", "%", "*", ":"], floor: [".", "·", ",", "`", " "],
-    wallRGB: hexToRgb("#455a64"), edgeRGB: hexToRgb("#80deea"),
-    floorRGB: hexToRgb("#263238"), torchRGB: hexToRgb("#ff9100"),
-    boss10: "КРИСТАЛЬНЫЙ ВИРМ", boss20: "ВЛАДЫКА БЕЗДНЫ"
+    name: "Кристальные Копи", chapter: "ГЛАВА IV",
+    quote: "Осколки отражают не свет, а твои страхи.", fx: "crystals",
+    wall: ["♦", "#", "%", "▲", ":"], floor: [".", "✦", "·", "`", " "],
+    wallRGB: hexToRgb("#1e3a8a"), edgeRGB: hexToRgb("#18ffff"),
+    floorRGB: hexToRgb("#111e42"), torchRGB: hexToRgb("#ea80fc"),
+    boss: "КРИСТАЛЬНЫЙ ВИРМ"
   },
   {
-    name: "Древние Заросли",
-    wall: ["&", "@", "%", "#", "*"], floor: ["w", "v", "Y", ".", " "],
-    wallRGB: hexToRgb("#2e7d32"), edgeRGB: hexToRgb("#76ff03"),
-    floorRGB: hexToRgb("#1b4332"), torchRGB: hexToRgb("#ffd740"),
-    boss10: "ДРЕВО-СТРАЖ ЭНТ", boss20: "СЕРДЦЕ ДЖУНГЛЕЙ"
+    name: "Заброшенная Кузня", chapter: "ГЛАВА V",
+    quote: "Механизмы бездны никогда не останавливаются.", fx: "sparks",
+    wall: ["╬", "=", "#", "O", ":"], floor: [".", "+", "·", "-", " "],
+    wallRGB: hexToRgb("#5d4037"), edgeRGB: hexToRgb("#ff9100"),
+    floorRGB: hexToRgb("#2b1d19"), torchRGB: hexToRgb("#ffd740"),
+    boss: "МЕХАНИЧЕСКИЙ КОЛОСС"
   },
   {
-    name: "Обсидиановый Разлом",
+    name: "Ледяной Склеп", chapter: "ГЛАВА VI",
+    quote: "Холод сковывает плоть, но не волю.", fx: "snow",
+    wall: ["▓", "▒", "#", "*", ":"], floor: [".", "❄", "-", "·", " "],
+    wallRGB: hexToRgb("#376996"), edgeRGB: hexToRgb("#e0f7fa"),
+    floorRGB: hexToRgb("#162c40"), torchRGB: hexToRgb("#80deea"),
+    boss: "КОРОЛЬ ВЕЧНОЙ МЕРЗЛОТЫ"
+  },
+  {
+    name: "Лунный Некрополь", chapter: "ГЛАВА VII",
+    quote: "Мёртвые не спят под светом чужой луны.", fx: "mist",
+    wall: ["║", "╔", "╗", "†", ":"], floor: [".", "·", "*", "`", " "],
+    wallRGB: hexToRgb("#311b92"), edgeRGB: hexToRgb("#b388ff"),
+    floorRGB: hexToRgb("#170d45"), torchRGB: hexToRgb("#8c9eff"),
+    boss: "ЖНЕЦ ПОЛНОЛУНИЯ"
+  },
+  {
+    name: "Алая Цитадель", chapter: "ГЛАВА VIII",
+    quote: "Здесь вера выкована из железа и крови.", fx: "crosses",
+    wall: ["█", "▓", "†", "#", ":"], floor: [".", "·", "+", ",", " "],
+    wallRGB: hexToRgb("#6a040f"), edgeRGB: hexToRgb("#ff5252"),
+    floorRGB: hexToRgb("#2b0509"), torchRGB: hexToRgb("#ff1744"),
+    boss: "ВЕРХОВНЫЙ КАРДИНАЛ КРОВИ"
+  },
+  {
+    name: "Обсидиановое Пекло", chapter: "ГЛАВА IX",
+    quote: "Самое сердце бездны пылает перед рассветом.", fx: "fire",
     wall: ["#", "%", "@", "+", ":"], floor: [".", "~", "·", "^", " "],
-    wallRGB: hexToRgb("#4a148c"), edgeRGB: hexToRgb("#ff3d00"),
-    floorRGB: hexToRgb("#2c1320"), torchRGB: hexToRgb("#ff6e40"),
-    boss10: "ЛАВОВЫЙ ГОЛЕМ", boss20: "АРХИДЕМОН ПЕПЛА"
+    wallRGB: hexToRgb("#3b1236"), edgeRGB: hexToRgb("#ff3d00"),
+    floorRGB: hexToRgb("#240d14"), torchRGB: hexToRgb("#ff6e40"),
+    boss: "АРХИДЕМОН ПЕПЛА"
   },
   {
-    name: "Лунные Руины",
-    wall: ["@", "%", "#", "▒", ":"], floor: [".", "·", "*", "`", " "],
-    wallRGB: hexToRgb("#3949ab"), edgeRGB: hexToRgb("#8c9eff"),
-    floorRGB: hexToRgb("#1a237e"), torchRGB: hexToRgb("#e040fb"),
-    boss10: "ЛУННЫЙ СТРАЖ", boss20: "ПОВЕЛИТЕЛЬ ЗАТМЕНИЯ"
+    name: "Престол Пустоты", chapter: "ФИНАЛ",
+    quote: "Последний шаг отделяет тьму от первого луча солнца.", fx: "void",
+    wall: ["▓", "◈", "✦", ":", " "], floor: [".", "·", " ", " ", " "],
+    wallRGB: hexToRgb("#181824"), edgeRGB: hexToRgb("#e0e7ff"),
+    floorRGB: hexToRgb("#090910"), torchRGB: hexToRgb("#c084fc"),
+    boss: "ВЛАДЫКА БЕЗДНЫ"
   }
 ];
 
 const World = {
-  floor: 1, biome: BIOMES[0], grid: [], density: [], explored: [], pickups: [], toasts: [],
+  floor: 1, maxFloors: 100, mode: "normal",
+  biomeIndex: 0, biome: BIOMES[0],
+  isShopFloor: false, isBossFloor: false,
+  grid: [], density: [], explored: [], pickups: [], toasts: [],
 
   addToast(txt, col = "#e2e8f0") {
     this.toasts.unshift({ txt, col, t: 3.6 });
     if (this.toasts.length > 4) this.toasts.pop();
+  },
+
+  getBiomeIndexForFloor(floor) {
+    if (this.mode === "fast") return Math.min(9, Math.max(0, Math.floor((floor - 1) / 2)));
+    return Math.min(9, Math.max(0, Math.floor((floor - 1) / 10)));
   },
 
   ptInTri(px, py, x1, y1, x2, y2, x3, y3) {
@@ -116,8 +235,10 @@ const World = {
     }
   },
 
-
   generateIntroCorridor() {
+    this.biomeIndex = 9;
+    this.isShopFloor = false;
+    this.isBossFloor = false;
     this.biome = {
       name: "Врата Бездны",
       wall: ["#", "%", "@", "░", ":"], floor: [".", "·", ",", "`", " "],
@@ -130,35 +251,27 @@ const World = {
       Array.from({ length: MW }, (_, x) => (Math.sin(x * 0.17 + y * 0.23) + Math.cos(x * 0.31 - y * 0.19) + 2) / 4)
     );
     this.pickups = [];
-    Combat.enemies = []; Combat.bullets = []; Combat.warnings = []; Combat.particles = []; Combat.orbs = [];
+    Combat.enemies = []; Combat.bullets = []; Combat.warnings = []; Combat.particles = []; Combat.orbs = []; Combat.coins = [];
 
     const cx = Math.floor(MW / 2);
     const startY = Math.floor(MH / 2) + 34;
     const endY = startY - 62;
 
-    // Круглая стартовая площадка внизу (как на вашем эскизе)
     this.carveEllipse(cx, startY, 22, 14);
-    // Прямой длинный коридор наверх
     for (let y = endY; y <= startY; y++) {
-      for (let x = cx - 12; x <= cx + 12; x++) {
-        this.grid[y][x] = 0;
-      }
+      for (let x = cx - 12; x <= cx + 12; x++) this.grid[y][x] = 0;
     }
-    // Верхний алтарный зал, где стоит демон
     this.carveEllipse(cx, endY, 18, 11);
 
-    // Колонны вдоль коридора
     for (let y = endY + 14; y < startY - 12; y += 12) {
       this.grid[y][cx - 8] = 1; this.grid[y][cx - 7] = 1;
       this.grid[y][cx + 7] = 1; this.grid[y][cx + 8] = 1;
     }
 
-    Player.x = cx;
-    Player.y = startY + 2;
-    Player.hp = 1; // 1 из 110 HP после падения в яму
+    Player.x = cx; Player.y = startY + 2;
+    if (Player.classId !== "ascetic") Player.hp = 1;
     Player.angle = -Math.PI / 2;
 
-    // Ставим самого демона как NPC-сущность в конце коридора
     Combat.enemies.push({
       isBoss: false, isDemonNPC: true, kind: "demon_npc",
       x: cx, y: endY - 2, vx: 0, vy: 0, facing: 1,
@@ -166,10 +279,58 @@ const World = {
     });
   },
 
+  generateShopFloor() {
+    this.isShopFloor = true;
+    this.isBossFloor = false;
+    this.biomeIndex = this.getBiomeIndexForFloor(this.floor);
+    this.biome = {
+      name: "Лавка Торговца",
+      wall: ["#", "%", "@", "░", ":"], floor: [".", "·", ",", "`", " "],
+      wallRGB: hexToRgb("#3e2723"), edgeRGB: hexToRgb("#ffd54f"),
+      floorRGB: hexToRgb("#211510"), torchRGB: hexToRgb("#ffab00")
+    };
+    this.grid = Array.from({ length: MH }, () => Array(MW).fill(1));
+    this.explored = Array.from({ length: MH }, () => Array(MW).fill(0));
+    this.density = Array.from({ length: MH }, (_, y) =>
+      Array.from({ length: MW }, (_, x) => (Math.sin(x * 0.17 + y * 0.23) + Math.cos(x * 0.31 - y * 0.19) + 2) / 4)
+    );
+    this.pickups = [];
+    Combat.enemies = []; Combat.bullets = []; Combat.warnings = []; Combat.particles = []; Combat.orbs = []; Combat.coins = [];
+
+    const cx = Math.floor(MW / 2), cy = Math.floor(MH / 2);
+    this.carveEllipse(cx, cy, 42, 24);
+    Player.x = cx; Player.y = cy + 12; Player.angle = -Math.PI / 2;
+
+    Combat.enemies.push({
+      isBoss: false, isDemonNPC: true, isShopkeeper: true, kind: "shop_npc",
+      x: cx, y: cy - 12, vx: 0, vy: 0, facing: 1,
+      hp: 99999, maxHp: 99999, r: 4.0, timer: 0, burn: 0, hurt: 0
+    });
+
+    const mult = 1 + Math.floor(this.floor / 10) * 0.65;
+    const isVamp = (Player.classId === "vampire");
+    this.pickups.push(
+      { type: "shop_heal", x: cx - 21, y: cy - 1, cost: Math.round(35 * mult), label: isVamp ? "+25 МАКС HP" : "ЛЕЧЕНИЕ 50%" },
+      { type: "shop_dmg",  x: cx - 7,  y: cy - 3, cost: Math.round(60 * mult), label: "+3 К УРОНУ" },
+      { type: "shop_perk", x: cx + 7,  y: cy - 3, cost: Math.round(75 * mult), label: "ВЫБОР ПЕРКА" },
+      { type: "shop_ult",  x: cx + 21, y: cy - 1, cost: Math.round(110 * mult), label: "НОВАЯ УЛЬТА" },
+      { type: "portal",    x: cx,       y: cy - 18 }
+    );
+
+    this.revealAround(Player.x, Player.y, 55);
+    SaveSystem.recordFloor(this.floor);
+    SaveSystem.saveRun();
+    this.addToast(`Этаж ${this.floor}/${this.maxFloors} • Лавка Торговца (Подойдите к товару)`, "#ffd700");
+  },
 
   generate() {
-    if (this.floor === 21) return;
-    this.biome = BIOMES[Math.floor(Math.random() * BIOMES.length)];
+    if (this.floor > this.maxFloors) return;
+    const isShop = this.mode === "fast" ? [3, 8, 13, 18].includes(this.floor) : (this.floor % 10 === 5);
+    if (isShop) { this.generateShopFloor(); return; }
+
+    this.isShopFloor = false;
+    this.biomeIndex = this.getBiomeIndexForFloor(this.floor);
+    this.biome = BIOMES[this.biomeIndex];
     this.grid = Array.from({ length: MH }, () => Array(MW).fill(1));
     this.explored = Array.from({ length: MH }, () => Array(MW).fill(0));
     this.density = Array.from({ length: MH }, (_, y) =>
@@ -177,84 +338,73 @@ const World = {
     );
     this.pickups = [];
 
-    const isBossFloor = (this.floor === 10 || this.floor === 20);
+    const isBoss = this.mode === "fast" ? (this.floor % 5 === 0) : (this.floor % 10 === 0);
+    this.isBossFloor = isBoss;
+
     const cx = Math.floor(MW / 2), cy = Math.floor(MH / 2);
     Player.x = cx; Player.y = cy;
 
-    const rooms = [];
-    if (isBossFloor) {
+    const rooms = [], tunnels = [];
+    if (isBoss) {
       rooms.push({ x: cx, y: cy, rx: 74, ry: 44 });
     } else {
-      const count = 14 + Math.floor(this.floor / 4);
+      const count = 14 + Math.min(12, Math.floor(this.floor / 6));
       rooms.push({ x: cx, y: cy, rx: 26, ry: 16 });
       for (let i = 1; i < count; i++) {
-        const parentIdx = i < 4 ? i - 1 : Math.floor(Math.random() * i);
-        const prev = rooms[parentIdx];
-        const ang = Math.random() * Math.PI * 2;
-        const dist = 38 + Math.random() * 24;
+        const prev = rooms[i < 4 ? i - 1 : Math.floor(Math.random() * i)];
+        const ang = Math.random() * Math.PI * 2, dist = 38 + Math.random() * 24;
         const nx = Math.max(42, Math.min(MW - 42, prev.x + Math.cos(ang) * dist));
         const ny = Math.max(28, Math.min(MH - 28, prev.y + Math.sin(ang) * dist));
         rooms.push({ x: nx, y: ny, rx: 20 + Math.random() * 14, ry: 13 + Math.random() * 9 });
-
-        for (let t = 0; t <= 1; t += 0.025) {
-          this.carveEllipse(prev.x + (nx - prev.x) * t, prev.y + (ny - prev.y) * t, 9.5, 6.2);
-        }
+        tunnels.push({ x1: prev.x, y1: prev.y, x2: nx, y2: ny });
+        for (let t = 0; t <= 1; t += 0.025) this.carveEllipse(prev.x + (nx - prev.x) * t, prev.y + (ny - prev.y) * t, 10.5, 7.0);
       }
     }
 
     for (const r of rooms) this.carveEllipse(r.x, r.y, r.rx, r.ry);
-
-    const obsCount = isBossFloor ? 8 : 42 + this.floor * 2;
+    const obsCount = isBoss ? 6 : 26 + Math.min(20, Math.floor(this.floor * 0.4));
     for (let i = 0; i < obsCount; i++) {
       const r = rooms[Math.floor(Math.random() * rooms.length)];
-      const ox = r.x + (Math.random() - 0.5) * r.rx * 1.25;
-      const oy = r.y + (Math.random() - 0.5) * r.ry * 1.25;
-      if (Math.hypot(ox - Player.x, oy - Player.y) < 24) continue;
-
+      const ox = r.x + (Math.random() - 0.5) * r.rx * 0.85, oy = r.y + (Math.random() - 0.5) * r.ry * 0.85;
+      if (Math.hypot(ox - Player.x, oy - Player.y) < 34) continue;
       const shape = i % 3;
-      for (let y = Math.floor(oy - 9); y <= Math.ceil(oy + 9); y++) {
-        for (let x = Math.floor(ox - 12); x <= Math.ceil(ox + 12); x++) {
-          if (x < 6 || x >= MW - 6 || y < 6 || y >= MH - 6) continue;
-          if (shape === 0 && Math.hypot((x - ox) / 1.5, y - oy) < 4.5) this.grid[y][x] = 1;
-          else if (shape === 1 && this.ptInTri(x, y, ox, oy - 5.5, ox - 7, oy + 4, ox + 7, oy + 4)) this.grid[y][x] = 1;
-          else if (shape === 2 && Math.abs(x - ox) < 5 && Math.abs(y - oy) < 3.2) this.grid[y][x] = 1;
+      for (let y = Math.floor(oy - 5); y <= Math.ceil(oy + 5); y++) {
+        for (let x = Math.floor(ox - 7); x <= Math.ceil(ox + 7); x++) {
+          if (x < 8 || x >= MW - 8 || y < 8 || y >= MH - 8) continue;
+          if (shape === 0 && Math.hypot((x - ox) / 1.5, y - oy) < 3.0) this.grid[y][x] = 1;
+          else if (shape === 1 && this.ptInTri(x, y, ox, oy - 3.8, ox - 4.5, oy + 2.8, ox + 4.5, oy + 2.8)) this.grid[y][x] = 1;
+          else if (shape === 2 && Math.abs(x - ox) < 3.2 && Math.abs(y - oy) < 2.0) this.grid[y][x] = 1;
         }
       }
     }
+    for (const tn of tunnels) for (let t = 0; t <= 1; t += 0.025) this.carveEllipse(tn.x1 + (tn.x2 - tn.x1) * t, tn.y1 + (tn.y2 - tn.y1) * t, 6.2, 4.2);
+    this.carveEllipse(Player.x, Player.y, 16, 11);
 
-    if (!isBossFloor) {
-      let farRoom = rooms[rooms.length - 1];
-      let maxD = 0;
-      for (const r of rooms) {
-        const d = Math.hypot(r.x - Player.x, r.y - Player.y);
-        if (d > maxD) { maxD = d; farRoom = r; }
-      }
+    if (!isBoss) {
+      let farRoom = rooms[rooms.length - 1], maxD = 0;
+      for (const r of rooms) { const d = Math.hypot(r.x - Player.x, r.y - Player.y); if (d > maxD) { maxD = d; farRoom = r; } }
       this.carveEllipse(farRoom.x, farRoom.y, 12, 8);
       this.pickups.push({ type: "portal", x: farRoom.x, y: farRoom.y });
 
       const chestRooms = rooms.filter(r => r !== rooms[0] && r !== farRoom).sort(() => Math.random() - 0.5);
-      const chestsCount = Math.random() < 0.22 ? 2 : 1;
-      for (let c = 0; c < Math.min(chestsCount, chestRooms.length); c++) {
-        const cr = chestRooms[c];
-        this.carveEllipse(cr.x, cr.y, 8, 5);
-        this.pickups.push({ type: "chest", x: cr.x, y: cr.y });
+      for (let c = 0; c < Math.min(Math.random() < 0.25 ? 2 : 1, chestRooms.length); c++) {
+        this.carveEllipse(chestRooms[c].x, chestRooms[c].y, 8, 5);
+        this.pickups.push({ type: "chest", x: chestRooms[c].x, y: chestRooms[c].y });
       }
-
-      if (this.floor >= 4 && Math.random() < 0.25 && chestRooms.length > 2) {
-        const ar = chestRooms[2];
-        this.carveEllipse(ar.x, ar.y, 8, 5);
-        this.pickups.push({ type: "altar", x: ar.x, y: ar.y });
+      if (this.floor >= 4 && Math.random() < 0.28 && chestRooms.length > 2) {
+        this.carveEllipse(chestRooms[2].x, chestRooms[2].y, 8, 5);
+        this.pickups.push({ type: "altar", x: chestRooms[2].x, y: chestRooms[2].y });
       }
-
       for (let p = 3; p < Math.min(5, chestRooms.length); p++) {
-        const pr = chestRooms[p];
-        this.carveEllipse(pr.x, pr.y, 7, 4.5);
-        this.pickups.push({ type: "potion", x: pr.x, y: pr.y });
+        this.carveEllipse(chestRooms[p].x, chestRooms[p].y, 7, 4.5);
+        this.pickups.push({ type: "potion", x: chestRooms[p].x, y: chestRooms[p].y });
       }
     }
 
     this.revealAround(Player.x, Player.y, 45);
-    Combat.spawnForFloor(rooms, this.floor, this.biome);
-    this.addToast(`Этаж ${this.floor}/20 • ${this.biome.name}`, `rgb(${this.biome.edgeRGB.join(",")})`);
+    Combat.spawnForFloor(rooms, this.floor, this.biome, this.biomeIndex);
+    SaveSystem.recordFloor(this.floor);
+    SaveSystem.saveRun();
+    this.addToast(`Этаж ${this.floor}/${this.maxFloors} • ${this.biome.name}`, `rgb(${this.biome.edgeRGB.join(",")})`);
   }
 };
